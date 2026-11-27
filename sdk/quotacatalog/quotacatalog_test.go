@@ -10,6 +10,7 @@ import (
 
 	rota "github.com/professor93/rota/lib"
 	"rotatest/internal/fake"
+	"rotatest/internal/release"
 )
 
 // The fake wrappers embed the Provider interface, so an inner wrapper's
@@ -55,6 +56,32 @@ func ids(models []rota.Model) []string {
 		out = append(out, m.ID)
 	}
 	return out
+}
+
+// entry is one model of a shipped table: its id and its alias, "" for none.
+type entry struct{ id, alias string }
+
+// claudeTable is the claude table the module under test ships, best first,
+// and claudeDefault the model it runs when none is named. 1.4.0-beta.11 took
+// Claude Code 2.1.322's own ids and aliases, and kept the older ids, without
+// an alias, so a run that names one is still let through.
+func claudeTable() []entry {
+	if release.Older(rota.Version, "1.4.0-beta.11") {
+		return []entry{{"claude-opus-5", "opus"}, {"claude-fable-5", "fable"}, {"claude-sonnet-5", "sonnet"}, {"claude-haiku-4-5-20251001", "haiku"}}
+	}
+	return []entry{
+		{"claude-opus-5-5", "opus"}, {"claude-opus-5", ""},
+		{"claude-fable-5-2", "fable"}, {"claude-fable-5-1", ""}, {"claude-fable-5", ""},
+		{"claude-sonnet-5-5", "sonnet"}, {"claude-sonnet-5", ""},
+		{"claude-haiku-5-5", "haiku"}, {"claude-haiku-4-5-20251001", ""},
+	}
+}
+
+func claudeDefault() string {
+	if release.Older(rota.Version, "1.4.0-beta.11") {
+		return "claude-opus-5"
+	}
+	return "claude-opus-5-5"
 }
 
 func account(provider string) *rota.Account {
@@ -149,9 +176,8 @@ func TestModels_UnknownAndNoCatalogAreNil(t *testing.T) {
 }
 
 func TestModels_BuiltinLists(t *testing.T) {
-	type entry struct{ id, alias string }
 	want := map[string][]entry{
-		"claude": {{"claude-opus-5", "opus"}, {"claude-fable-5", "fable"}, {"claude-sonnet-5", "sonnet"}, {"claude-haiku-4-5-20251001", "haiku"}},
+		"claude": claudeTable(),
 		"codex":  {{"gpt-5.6-sol", ""}, {"gpt-5.6-terra", ""}, {"gpt-5.6-luna", ""}, {"gpt-5.5", ""}, {"gpt-5.2", ""}},
 		"grok":   {{"grok-4.6", ""}, {"grok-4.5", ""}},
 	}
@@ -179,7 +205,7 @@ func TestModels_BuiltinLists(t *testing.T) {
 func TestModels_ReturnsCopies(t *testing.T) {
 	first := rota.Models("claude")
 	first[0].ID = "mutated"
-	if got := rota.Models("claude"); got[0].ID != "claude-opus-5" {
+	if got := rota.Models("claude"); got[0].ID != claudeTable()[0].id {
 		t.Fatalf("the shipped list changed: %v", ids(got))
 	}
 }
@@ -227,7 +253,7 @@ func TestEfforts_Builtins(t *testing.T) {
 
 func TestDefaults_Builtins(t *testing.T) {
 	want := map[string][2]string{
-		"claude": {"claude-opus-5", "high"},
+		"claude": {claudeDefault(), "high"},
 		"codex":  {"", "medium"},
 		"grok":   {"grok-4.6", "high"},
 		"kimi":   {"", ""},
@@ -302,7 +328,8 @@ func TestResolveModel_UnknownListsAccepted(t *testing.T) {
 func TestResolveModel_FloorScansOtherProviders(t *testing.T) {
 	fake.Registry(t)
 	rota.Register(floorCatalog{catalogOver(fake.New("t-floor"))})
-	for _, want := range []string{"claude-opus-5", "opus"} {
+	best := claudeTable()[0]
+	for _, want := range []string{best.id, best.alias} {
 		_, err := rota.ResolveModel("t-floor", want)
 		if !errors.Is(err, rota.ErrInvalidRequest) || !strings.Contains(err.Error(), "claude") {
 			t.Errorf("%q: %v, want a refusal naming claude", want, err)
