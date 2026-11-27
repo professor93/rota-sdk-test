@@ -507,7 +507,8 @@ func TestAccounts_AKeyAccountSaysSoAndNeverShowsItsKey(t *testing.T) {
 // TestPatchAccount_AKeyIsNeverTakenAsADirectory: a directory is kept and
 // listed again, so a key sent as one is refused before it is stored, and
 // not repeated. An account on a key takes no Remote Control, which Claude
-// Code refuses for keys.
+// Code refuses for keys; since 1.4.0-beta.11 a change of remote_control over
+// TCP is refused before that is asked, as the control socket's alone.
 func TestPatchAccount_AKeyIsNeverTakenAsADirectory(t *testing.T) {
 	since(t, "1.4.0-beta.1")
 	s := start(t, opts{accounts: keyedStore(t)})
@@ -521,8 +522,16 @@ func TestPatchAccount_AKeyIsNeverTakenAsADirectory(t *testing.T) {
 		t.Fatalf("nothing was kept:\n%s", raw)
 	}
 	resp, raw := s.do("PATCH", "/v1/accounts/3", `{"remote_control":true}`)
-	if resp.StatusCode != 400 || !strings.Contains(string(raw), "API key") {
-		t.Fatalf("remote control on a key account: %d %s", resp.StatusCode, raw)
+	switch {
+	case binOlder("1.4.0-beta.11"):
+		if resp.StatusCode != 400 || !strings.Contains(string(raw), "API key") {
+			t.Fatalf("remote control on a key account: %d %s", resp.StatusCode, raw)
+		}
+	case resp.StatusCode != http.StatusForbidden || !strings.Contains(string(raw), remoteLocal):
+		t.Fatalf("remote control on a key account over TCP: %d %s", resp.StatusCode, raw)
+	}
+	if row := storedAccount(t, s.home, 3); string(row["remoteControl"]) == "true" {
+		t.Fatalf("and nothing is stored: %s", row["remoteControl"])
 	}
 }
 

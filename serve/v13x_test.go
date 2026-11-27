@@ -127,9 +127,15 @@ func TestRotaList_JSONCarriesLoginUntil(t *testing.T) {
 	}
 }
 
+// remoteLocal is the whole refusal of a remote_control change from anybody
+// but this machine's own user on the control socket (1.4.0-beta.11).
+const remoteLocal = "remote_control is taken only over the control socket"
+
 // Remote Control needs the home rota keeps for an account: PATCH refuses it
 // for an account in a directory the person chose and says why, and refuses
-// to name for one account a directory that is already another's home.
+// to name for one account a directory that is already another's home. Since
+// 1.4.0-beta.11 a change of remote_control is the control socket's alone,
+// so over TCP it is refused before anything else is asked: 403, saying so.
 func TestServePatch_RemoteControlAndOneHomeOneAccount(t *testing.T) {
 	since(t, "1.3.0")
 	theirs, mine := t.TempDir(), t.TempDir()
@@ -138,8 +144,12 @@ func TestServePatch_RemoteControlAndOneHomeOneAccount(t *testing.T) {
 		claudeIn(2, mine, time.Now().Add(30*24*time.Hour)) + `]}`})
 
 	resp, raw := s.do("PATCH", "/v1/accounts/1", `{"remote_control":true}`)
-	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "configuration directory") {
-		t.Fatalf("refused, saying why: %d %s", resp.StatusCode, raw)
+	if binOlder("1.4.0-beta.11") {
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(string(raw), "configuration directory") {
+			t.Fatalf("refused, saying why: %d %s", resp.StatusCode, raw)
+		}
+	} else if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(raw), remoteLocal) {
+		t.Fatalf("refused over TCP, saying why: %d %s", resp.StatusCode, raw)
 	}
 	for _, dir := range []string{theirs, theirs + "/", theirs + "/."} {
 		resp, raw = s.do("PATCH", "/v1/accounts/2", `{"config_dir":`+quote(dir)+`}`)
@@ -159,7 +169,10 @@ func TestServePatch_RemoteControlAndOneHomeOneAccount(t *testing.T) {
 }
 
 // For an account in the home rota keeps for it, PATCH takes remote_control,
-// and the listing carries it while it is on.
+// and the listing carries it while it is on. Since 1.4.0-beta.11 a change of
+// it is the control socket's alone: over TCP turning it on is 403 and the
+// account stays as it was, while sending what it already is (off) changes
+// nothing and is taken from anybody.
 func TestServePatch_RemoteControlOnAHomeRotaKeeps(t *testing.T) {
 	since(t, "1.3.0")
 	if runtime.GOOS != "linux" {
@@ -172,6 +185,19 @@ func TestServePatch_RemoteControlOnAHomeRotaKeeps(t *testing.T) {
   "token":{"accessToken":"A","refreshToken":"R","expiresAt":%d}}]}`, now.UnixMilli(), now.Add(time.Hour).UnixMilli()),
 		env: []string{"ROTA_CLAUDE_HOME=" + t.TempDir()}})
 	resp, raw := s.do("PATCH", "/v1/accounts/1", `{"remote_control":true}`)
+	if !binOlder("1.4.0-beta.11") {
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(raw), remoteLocal) {
+			t.Fatalf("refused over TCP, saying why: %d %s", resp.StatusCode, raw)
+		}
+		if _, raw = s.do("GET", "/v1/accounts", ""); strings.Contains(string(raw), `"remote_control"`) {
+			t.Fatalf("and the account stays as it was: %s", raw)
+		}
+		resp, raw = s.do("PATCH", "/v1/accounts/1", `{"remote_control":false}`)
+		if resp.StatusCode != http.StatusOK || strings.Contains(string(raw), `"remote_control"`) {
+			t.Fatalf("what it already is is taken from anybody: %d %s", resp.StatusCode, raw)
+		}
+		return
+	}
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(raw), `"remote_control":true`) {
 		t.Fatalf("PATCH: %d %s", resp.StatusCode, raw)
 	}
