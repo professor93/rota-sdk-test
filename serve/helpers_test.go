@@ -219,17 +219,21 @@ func seed() string {
 // claudeScript answers as the claude CLI does in print mode: stream-json
 // gets an init and a text event before the result, plain json only the result.
 // The result echoes what a test wants to see: the prompt read from stdin,
-// the argv, and the working directory. sleep and exit shape the run.
+// the argv, and the working directory, each escaped for the JSON string it
+// goes in, since an argument may hold JSON of its own (from 1.4.0-beta.11 a
+// claude run's arguments end with --settings {"disableRemoteControl":true}
+// while the account's Remote Control is off). sleep and exit shape the run.
 func claudeScript(sleep string, exit int) string {
 	s := "prompt=$(cat)\n"
 	if sleep != "" {
 		s += "sleep " + sleep + "\n"
 	}
-	return s + `case "$*" in *stream-json*)
+	return s + `j() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+case "$*" in *stream-json*)
 printf '{"type":"system","subtype":"init","session_id":"s-fake"}\n'
-printf '{"type":"assistant","session_id":"s-fake","message":{"role":"assistant","content":[{"type":"text","text":"streamed ARGS=%s"}]}}\n' "$*"
+printf '{"type":"assistant","session_id":"s-fake","message":{"role":"assistant","content":[{"type":"text","text":"streamed ARGS=%s"}]}}\n' "$(j "$*")"
 ;; esac
-printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s-fake","result":"PROMPT=%s ARGS=%s CWD=%s","num_turns":1,"total_cost_usd":0.01}\n' "$prompt" "$*" "$(pwd -P)"
+printf '{"type":"result","subtype":"success","is_error":false,"session_id":"s-fake","result":"PROMPT=%s ARGS=%s CWD=%s","num_turns":1,"total_cost_usd":0.01}\n' "$(j "$prompt")" "$(j "$*")" "$(j "$(pwd -P)")"
 echo fake-stderr >&2
 exit ` + strconv.Itoa(exit) + "\n"
 }
