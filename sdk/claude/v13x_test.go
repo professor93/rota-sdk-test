@@ -304,15 +304,15 @@ func TestAdoptFrom_ClaudeNewLoginIsAskedAboutBeforeItIsTaken(t *testing.T) {
 }
 
 // A dead account is never refreshed, and comes back only by a fresh login:
-// any living login in its home is somebody signing it in again, and taking
-// it brings the account back.
+// a living login in its home that expires later than the account's token is
+// somebody signing it in again, and taking it brings the account back.
 func TestAdoptFrom_ClaudeDeadAccountSignedInAgainInsideItsHome(t *testing.T) {
 	release.Since(t, rota.Version, "1.3.0")
 	setup(t)
 	a := livingClaude()
 	a.StagedWritten()
 	a.Dead, a.DeadReason = true, "invalid_grant"
-	err := rota.AdoptFrom(a, homeWith(loginEntry("A5", "R5", atMS+3_600_000, 0), nil))
+	err := rota.AdoptFrom(a, homeWith(loginEntry("A5", "R5", atMS+2*3_600_000, 0), nil))
 	var nl *rota.NewLogin
 	if !errors.As(err, &nl) {
 		t.Fatalf("a living login in a dead account's home is a new login: %v", err)
@@ -323,6 +323,26 @@ func TestAdoptFrom_ClaudeDeadAccountSignedInAgainInsideItsHome(t *testing.T) {
 	nl.Accept(a)
 	if a.Dead || a.DeadReason != "" || a.Token.Refresh != "R5" {
 		t.Fatalf("someone signed it in: dead=%v %q %+v", a.Dead, a.DeadReason, a.Token)
+	}
+}
+
+// Since 1.4.0-beta.10 a login in a dead account's home that expires no later
+// than the account's token is an older copy of its own grant: spent, so it
+// is passed over rather than asked about, since confirming it would take the
+// spent token back. The account stays dead and keeps its own tokens.
+func TestAdoptFrom_ClaudeDeadAccountPassesOverAnOlderCopyOfItsOwnLogin(t *testing.T) {
+	release.Since(t, rota.Version, "1.4.0-beta.10")
+	setup(t)
+	for _, expires := range []int64{atMS + 3_600_000, atMS + 1_800_000} {
+		a := livingClaude()
+		a.StagedWritten()
+		a.Dead, a.DeadReason = true, "invalid_grant"
+		if err := rota.AdoptFrom(a, homeWith(loginEntry("A5", "R5", expires, 0), nil)); err != nil {
+			t.Fatalf("expiring at %d: passed over, not asked about: %v", expires, err)
+		}
+		if !a.Dead || a.DeadReason != "invalid_grant" || a.Token.Refresh != "R0" || a.Token.Access != "A0" {
+			t.Fatalf("expiring at %d: the account as it was: dead=%v %q %+v", expires, a.Dead, a.DeadReason, a.Token)
+		}
 	}
 }
 
