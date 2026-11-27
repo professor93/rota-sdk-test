@@ -38,6 +38,12 @@ func since(t *testing.T, version string) {
 	release.Since(t, binVersion, version)
 }
 
+// binOlder reports whether the binary under test predates version, for a case
+// whose expectation that release changed rather than brought.
+func binOlder(version string) bool {
+	return release.Older(binVersion, version)
+}
+
 // ndjson reads one object per line.
 func ndjson(t *testing.T, raw []byte) []map[string]any {
 	t.Helper()

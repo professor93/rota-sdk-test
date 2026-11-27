@@ -98,7 +98,9 @@ func TestRotaList_StatusSaysWhenALoginEndsAndWhyAnAccountIsDead(t *testing.T) {
 }
 
 // --json carries login_until when Claude Code has recorded when the login
-// ends, and the line under the table says so in the last five days.
+// ends, and a line under the table says so near the end: in the last five
+// days, and since 1.4.0-beta.10 in the last 72 hours, counted in hours and
+// naming the rota login that renews it.
 func TestRotaList_JSONCarriesLoginUntil(t *testing.T) {
 	since(t, "1.3.0")
 	until := time.Now().Add(60 * time.Hour).Truncate(time.Second)
@@ -116,8 +118,12 @@ func TestRotaList_JSONCarriesLoginUntil(t *testing.T) {
 		t.Fatalf("login_until %q, want %q", got, until.UTC().Format(time.RFC3339))
 	}
 	out, _ = rotaIn(t, home, nil, "list")
-	if !strings.Contains(out, "its login ends on "+until.Format(time.DateOnly)) {
-		t.Fatalf("one line under the table:\n%s", out)
+	note := "its login ends on " + until.Format(time.DateOnly)
+	if !binOlder("1.4.0-beta.10") {
+		note = "(" + until.Format(time.DateOnly) + "); rota login 1 before then"
+	}
+	if !strings.Contains(out, note) {
+		t.Fatalf("one line under the table, saying %q:\n%s", note, out)
 	}
 }
 
