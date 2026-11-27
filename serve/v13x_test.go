@@ -17,10 +17,12 @@ import (
 // a login ends, why a dead account is dead, and Remote Control, which needs
 // the home rota keeps for an account.
 
-// storeOf is a store directory holding accounts.json.
+// storeOf is a store directory holding accounts.json, for the commands that
+// are not a server, made with storeDir so it keeps off the macOS keychain
+// as a server's store does.
 func storeOf(t *testing.T, accounts string) string {
 	t.Helper()
-	home := t.TempDir()
+	home := storeDir(t, t.TempDir())
 	if err := os.WriteFile(filepath.Join(home, "accounts.json"), []byte(accounts), 0o600); err != nil {
 		t.Fatal(err)
 	}

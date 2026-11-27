@@ -26,9 +26,14 @@ import (
 // keptClaude is a store whose one claude account keeps its login in the home
 // rota made for it, and whose last launch there took the stored route: what
 // a watcher has something to keep for. The home is made, as a launch would
-// have made it.
+// have made it. Only Linux keeps that login in the home itself: elsewhere a
+// watcher reads it from a keychain, which no test may touch, and in a store
+// made with storeDir it finds none to keep.
 func keptClaude(t *testing.T) (store, home string) {
 	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("elsewhere the home's login is read from a keychain, which no test may touch")
+	}
 	now := time.Now()
 	store = storeOf(t, fmt.Sprintf(`{"ordered":true,"accounts":[
  {"id":1,"provider":"claude","email":"c@x","order":1,"quotaAt":%d,

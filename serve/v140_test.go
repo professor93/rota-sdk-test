@@ -534,7 +534,7 @@ func TestPatchAccount_AKeyIsNeverTakenAsADirectory(t *testing.T) {
 // without being repeated, and nothing is stored.
 func TestCommandLine_AKeyAsAnArgumentIsNeverRepeated(t *testing.T) {
 	since(t, "1.4.0-beta.1")
-	home := storeDir(t, keyedStore(t))
+	home := storeOf(t, keyedStore(t))
 	before, _ := os.ReadFile(filepath.Join(home, "accounts.json"))
 	const (
 		asKey  = "looks like a key"
@@ -574,7 +574,7 @@ func TestCommandLine_AKeyAsAnArgumentIsNeverRepeated(t *testing.T) {
 func TestLoginKey_ReadsTheKeyFromStandardInput(t *testing.T) {
 	since(t, "1.4.0-beta.1")
 	proxy, connects := refusingProxy(t)
-	home := storeDir(t, keyedStore(t))
+	home := storeOf(t, keyedStore(t))
 	env := []string{"HTTPS_PROXY=" + proxy}
 
 	stdout, stderr, code := runRota(t, home, pastedKey+"\n", env, "login", "--key")
@@ -616,7 +616,7 @@ func TestLoginKey_ReadsTheKeyFromStandardInput(t *testing.T) {
 // claude.ai login.
 func TestLoginToken_ReadsASetupTokenFromStandardInput(t *testing.T) {
 	since(t, "1.4.0-beta.1")
-	home := storeDir(t, keyedStore(t))
+	home := storeOf(t, keyedStore(t))
 	stdout, stderr, code := runRota(t, home, pastedSetup+"\n", nil, "login", "2", "--token")
 	if code != 0 || !strings.Contains(stdout, "long-lived token stored for #2") ||
 		!strings.Contains(stdout, "cannot tell which claude.ai account") || stillSecret(stdout+stderr) {
@@ -664,17 +664,6 @@ func keyedStore(t *testing.T) string {
  {"id":4,"provider":"claude","credential":"apikey","uuid":"apikey-0000000000000004","order":0,
   "token":{"accessToken":"sk-ant-api03-SEEDEDONLY0123456789abcdefSEEDEDONLY-4444"}}]}`,
 		strconv.Quote(t.TempDir()), time.Now().UnixMilli())
-}
-
-// storeDir is a ROTA_HOME holding accounts, for the commands that are not
-// a server.
-func storeDir(t *testing.T, accounts string) string {
-	t.Helper()
-	home := t.TempDir()
-	if err := os.WriteFile(filepath.Join(home, "accounts.json"), []byte(accounts), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return home
 }
 
 // storedAccount is one account as accounts.json holds it, field by field.
