@@ -772,12 +772,18 @@ func TestStoreLaunchable_ADeadAccountsHomeSignedInAgainLaunchesUntilConfirmed(t 
 
 // blankedHome is the home of the store's account as Claude Code leaves it
 // after a refresh of its own was refused: the account's current login,
-// written there by the application, blanked.
-func blankedHome(t *testing.T, b *memBackend, a *rota.Account) string {
+// written there by the application and found there by a look a moment ago,
+// blanked. Since 1.4.0-beta.10 that look is what lets rota present its own
+// copy of the login (TestStoreRefresh_ClaudeBlankedLoginNotSeenLatelyIsNotPresented).
+func blankedHome(t *testing.T, s *store.Store, b *memBackend, a *rota.Account) string {
 	t.Helper()
 	home := filepath.Join(b.home, "claude-1")
-	writeIn(t, filepath.Join(home, ".credentials.json"), blankedStore)
+	writeIn(t, filepath.Join(home, ".credentials.json"), credentialStore("A0", "R0", time.UnixMilli(a.Token.ExpiresAt), 0))
 	a.StagedWritten()
+	if errs := promised[rescuer](t, "1.3.2", s).Rescue(ctx, a); len(errs) != 0 {
+		t.Fatalf("a look at the home holding the account's login: %v", errs)
+	}
+	writeIn(t, filepath.Join(home, ".credentials.json"), blankedStore)
 	return home
 }
 
@@ -789,7 +795,7 @@ func TestStoreRefresh_ClaudeBlankedLoginIsRescuedOnce(t *testing.T) {
 	personsWorld(t)
 	srv := tokenServer(t, rotatesTo("A1", "R1"))
 	s, b, a := claudeStore(t, hoursFromNow(-1), "")
-	home := blankedHome(t, b, a)
+	home := blankedHome(t, s, b, a)
 	liveWindow(t, home)
 	said := collectWarnings(s)
 
@@ -828,7 +834,7 @@ func TestStoreRefresh_ClaudeBlankedLoginRefusedIsDeadAndSaysWhy(t *testing.T) {
 		return 400, fake.OAuthReject("invalid_grant", "refresh token revoked")
 	})
 	s, b, a := claudeStore(t, hoursFromNow(-1), "")
-	home := blankedHome(t, b, a)
+	home := blankedHome(t, s, b, a)
 
 	s.Refresh(ctx, false, a)
 	const why = "Claude Code cleared the login in its home, and the provider refused rota's own refresh token too"
@@ -851,6 +857,36 @@ func TestStoreRefresh_ClaudeBlankedLoginRefusedIsDeadAndSaysWhy(t *testing.T) {
 	}
 }
 
+// Since 1.4.0-beta.10 rota presents its own copy of a blanked login only when
+// a look found the home holding it moments before the blank: any other copy
+// may be one Claude Code has already spent, and presenting that would revoke
+// the whole lineage. With no such look nothing is presented and nothing is
+// written, and the account is dead, saying why and how to sign in again.
+func TestStoreRefresh_ClaudeBlankedLoginNotSeenLatelyIsNotPresented(t *testing.T) {
+	keptHome(t, "1.4.0-beta.10")
+	personsWorld(t)
+	srv := tokenServer(t, rotatesTo("A1", "R1"))
+	s, b, a := claudeStore(t, hoursFromNow(-1), "")
+	home := filepath.Join(b.home, "claude-1")
+	writeIn(t, filepath.Join(home, ".credentials.json"), blankedStore)
+	a.StagedWritten()
+
+	errs := s.Refresh(ctx, false, a)
+	if len(errs) != 1 || !errors.Is(errs[0], rota.ErrReauth) {
+		t.Fatalf("a new login is wanted: %v", errs)
+	}
+	const why = "rota's copy is older than the home's last look, so rota did not present it; rota login 1 makes a new login"
+	if srv.Hits("/token") != 0 || !a.Dead || !strings.Contains(a.DeadReason, why) {
+		t.Fatalf("nothing presented, and dead saying why: %d dead=%v %q", srv.Hits("/token"), a.Dead, a.DeadReason)
+	}
+	if _, raw := homeLogin(t, home); raw != blankedStore {
+		t.Fatalf("nothing written:\n%s", raw)
+	}
+	if !strings.Contains(string(b.blob), why) {
+		t.Fatalf("saved, reason and all:\n%s", b.blob)
+	}
+}
+
 // Any other failure — an error the provider answered with, or no answer —
 // leaves the account alive; the look says so, and the next one tries again.
 func TestStoreRefresh_ClaudeBlankedLoginUnansweredStaysAlive(t *testing.T) {
@@ -864,7 +900,7 @@ func TestStoreRefresh_ClaudeBlankedLoginUnansweredStaysAlive(t *testing.T) {
 		return rotatesTo("A1", "R1")(r, body)
 	})
 	s, b, a := claudeStore(t, hoursFromNow(-1), "")
-	home := blankedHome(t, b, a)
+	home := blankedHome(t, s, b, a)
 
 	errs := s.Refresh(ctx, false, a)
 	if len(errs) != 1 || !strings.Contains(errs[0].Error(), a.String()) || !strings.Contains(errs[0].Error(), "cleared") {
@@ -944,7 +980,7 @@ func TestStoreRefresh_ClaudeRescueKeepsToClaudeCodesRefreshLock(t *testing.T) {
 	personsWorld(t)
 	srv := tokenServer(t, rotatesTo("A1", "R1"))
 	s, b, a := claudeStore(t, hoursFromNow(-1), "")
-	home := blankedHome(t, b, a)
+	home := blankedHome(t, s, b, a)
 	lock := filepath.Join(home, ".oauth_refresh.lock")
 	if err := os.Mkdir(lock, 0o700); err != nil {
 		t.Fatal(err)
@@ -1016,7 +1052,7 @@ func TestStoreRescue_DoesWhatAHomeIsOwedAndReadsNoUsage(t *testing.T) {
 	srv.Handle("/usage", func(*http.Request, map[string]any) (int, any) { return 200, fake.ClaudeUsage(1, 1, "") })
 	s, b, a := claudeStore(t, hoursFromNow(-1), "")
 	rescue := promised[rescuer](t, "1.3.2", s)
-	home := blankedHome(t, b, a)
+	home := blankedHome(t, s, b, a)
 	staged := promised[stagedCurrent](t, "1.3.1", a)
 	if !staged.StagedCurrent() {
 		t.Fatal("the account's current login was written there")
