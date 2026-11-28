@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -147,7 +146,7 @@ func TestATerminalSharedFromThisMachineIsListed(t *testing.T) {
 	cmd.Env = append(cmd.Env, offline()...)
 	// A process group of its own, so the whole of it can be ended: script
 	// holds the terminal and rota holds the CLI under it.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	ownGroup(cmd)
 	// Left open on purpose. script copies its own standard input into the
 	// terminal it made, and gives up when that input ends.
 	typing, err := cmd.StdinPipe()
@@ -159,7 +158,7 @@ func TestATerminalSharedFromThisMachineIsListed(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		typing.Close()
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		killGroup(cmd)
 		_ = cmd.Wait()
 	})
 
