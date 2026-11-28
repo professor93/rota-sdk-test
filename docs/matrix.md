@@ -81,6 +81,12 @@
 | KimiSignedIn | 1 | TestKimiSignedIn_ThreeStates |
 | LoginPlanFor | 1 | TestLoginPlanFor_FalseForNonDelegatedAndForClaude |
 
+## rotatest/sdk/handoff
+
+| Symbol | Conditions | Tests |
+|---|---:|---|
+| CopyForResume | 10 | TestCopyForResume_ACopiedTranscriptBringsTheFolderBesideIt, TestCopyForResume_AFileThatCannotBeBroughtIsToldAndTheTranscriptCopies, TestCopyForResume_AForkIsLeftAloneAndTold, TestCopyForResume_ALinkBesideTheTranscriptIsNotFollowed, TestCopyForResume_ANewerCopyThatGoesOnIsAppendedInPlace, TestCopyForResume_ANewestTranscriptHasWhatIsMissingBesideItFilled, TestCopyForResume_ATargetCutShortIsFinished, TestCopyForResume_AnOlderOrEqualCopyLeavesTheTargetAlone, TestCopyForResume_OneResumeBringsAtMost5000FilesBesideIt, TestCopyForResume_OnlyCompleteRecordsAreBrought |
+
 ## rotatest/sdk/login
 
 | Symbol | Conditions | Tests |
@@ -237,10 +243,12 @@
 | ATerminalSharedFromThisMachineIsListed | 1 | TestATerminalSharedFromThisMachineIsListed |
 | AccountSchema | 2 | TestAccountSchema_DescribesOneAccount, TestAccountSchema_UnknownIdIs404 |
 | Accounts | 4 | TestAccounts_AKeyAccountSaysSoAndNeverShowsItsKey, TestAccounts_DefaultSkipsAnAccountOutOfTheQueue, TestAccounts_ListedInRotationOrderWithDefault, TestAccounts_ThresholdReadsTheCutoff |
+| Assets | 1 | TestAssets_ThePagesAskUnderADigestAndOnlyThatIsKept |
 | Auth | 7 | TestAuth_AUserSignsInAndTheCookieWorks, TestAuth_AWatchTokenReadsAndDoesNotRun, TestAuth_AnInviteWorksOnce, TestAuth_HealthAnswersWithThePageOff, TestAuth_OldPathsStillWork, TestAuth_PrintConfigMasksEverySecret, TestAuth_ServeTokenPrintsATokenAndItsDigest |
 | CommandLine | 1 | TestCommandLine_AKeyAsAnArgumentIsNeverRepeated |
 | Config | 6 | TestConfig_AFileOnlyItsOwnerMayUseIsRefusedInOneSentence, TestConfig_AFileOthersCanReadIsRefused, TestConfig_AFlagBeatsTheFile, TestConfig_FileGivesTheTokenAndSwitchesThePageOff, TestConfig_PrintConfigSaysWhereEachValueCameFrom, TestConfig_WebSocketOffIsThreeRoutesThatWereNeverThere |
 | DeleteAccount | 2 | TestDeleteAccount_BadIdIs400, TestDeleteAccount_RemovesAndThen404 |
+| Held | 6 | TestHeld_AForgottenSessionIsGone, TestHeld_AMoveThatCostsSomethingIsAskedFirst, TestHeld_ARefusedChangeSaysItsReason, TestHeld_ASessionSaysWhatItWaitsForTheMomentItDoes, TestHeld_AStoppedSessionMovesWithItsConversation, TestHeld_AStoppedSessionResumesUnderItsOwnID |
 | LogFile | 10 | TestLogFile_ALeftoverFoldJoinsTheChain, TestLogFile_ARotationThatCannotMoveTouchesNothingOlder, TestLogFile_AServerThatCannotStartSaysWhyOnStderr, TestLogFile_AppendsToWhatIsThere, TestLogFile_ComesFromTheFileAndAFlagBeatsIt, TestLogFile_HasNoEnvironmentVariable, TestLogFile_QuietStillDecidesHowMuch, TestLogFile_RefusesAPathThatIsNotAPlainFileOfItsOwn, TestLogFile_RotatesAtTwentyMiBKeepingFour, TestLogFile_TheTerminalStaysQuiet |
 | Login | 4 | TestLogin_AKeyMakesAnAccountOutOfTheRotation, TestLogin_ASetupTokenGoesOnTheAccountNamed, TestLogin_GrokReturnsIdUrlKind, TestLogin_UnknownProviderIs400 |
 | LoginCanAskForALongLivedToken | 1 | TestLoginCanAskForALongLivedToken |
@@ -250,6 +258,8 @@
 | NoShareSocketWhenTheFileSaysNo | 1 | TestNoShareSocketWhenTheFileSaysNo |
 | Pages | 3 | TestPages_TheEmulatorIsServedByRotaItself, TestPages_TheSchemaSaysWhichPagesThereAre, TestPages_TheTerminalPageComesWithItsGroup |
 | PatchAccount | 17 | TestPatchAccount_AKeyIsNeverTakenAsADirectory, TestPatchAccount_BadOrderIs400, TestPatchAccount_CwdEqualToConfigDirIs400, TestPatchAccount_NothingToChangeIs400, TestPatchAccount_OrderBeforeIdPlacesRelative, TestPatchAccount_OrderFirstShiftsQueue, TestPatchAccount_OrderNumberAsStringIsTheSame, TestPatchAccount_OrderNumberTakesThatPlace, TestPatchAccount_OrderPastTheEndIsLast, TestPatchAccount_OrderUpMovesOnePlace, TestPatchAccount_OrderZeroLeavesTheQueue, TestPatchAccount_ProjectDirsAreStored, TestPatchAccount_RelativeProjectPathIs400, TestPatchAccount_SessionsSaysWhereConversationsLive, TestPatchAccount_ThresholdIsStored, TestPatchAccount_ThresholdOutOfRangeIs400, TestPatchAccount_UnknownIdIs404 |
+| PatchTerminal | 1 | TestPatchTerminal_AServerThatRunsItsTerminalsHoldsNoneToChange |
+| PostTerminal | 3 | TestPostTerminal_AConversationRunsInOneTerminalAtATime, TestPostTerminal_ResumeGoesToTheAccountThatHoldsTheConversation, TestPostTerminal_ResumeIsRefusedWhatCannotResumeIt |
 | Root | 1 | TestRoot_UnauthenticatedSaysVersion |
 | RotaList | 2 | TestRotaList_JSONCarriesLoginUntil, TestRotaList_StatusSaysWhenALoginEndsAndWhyAnAccountIsDead |
 | RotaRun | 2 | TestRotaRun_AnInteractiveRunLeavesAWatcherBehind, TestRotaRun_AnInteractiveRunWithNothingToKeepStartsNoWatcher |
@@ -259,6 +269,7 @@
 | ServePatch | 2 | TestServePatch_RemoteControlAndOneHomeOneAccount, TestServePatch_RemoteControlOnAHomeRotaKeeps |
 | ServeWatch | 3 | TestServeWatch_NothingToKeepEndsAtTheFirstLook, TestServeWatch_OneWatcherAHomeUntilASignal, TestServeWatch_StartsItselfAgainInASessionOfItsOwn |
 | Terminal | 6 | TestTerminal_ACLIRunsOnAPseudoTerminalAndTakesTyping, TestTerminal_ANetworkAddressNeedsACertificate, TestTerminal_AShellNeedsAskingFor, TestTerminal_AWatchTokenLooksAndCannotType, TestTerminal_TheGroupIsOffUntilItIsAskedFor, TestTerminal_TheListingSaysWhoIsHoldingTheKeyboard |
+| TerminalSocket | 1 | TestTerminalSocket_ATerminalThatIsNotHeldSendsNoState |
 | TheListingCarriesTheDateAndNeverTheToken | 1 | TestTheListingCarriesTheDateAndNeverTheToken |
 | TheShareSocketIsTheOwnersAlone | 1 | TestTheShareSocketIsTheOwnersAlone |
 | V1 | 3 | TestV1_NeedsBearer, TestV1_TenBadTokensBlockTheAddress, TestV1_WrongTokenIs401 |
