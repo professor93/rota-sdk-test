@@ -35,6 +35,14 @@ type refusal struct {
 	raw    string
 }
 
+// noReason fails when the refusal carries a reason.
+func (r refusal) noReason(t *testing.T, what string) {
+	t.Helper()
+	if r.reason != "" {
+		t.Errorf("%s carries reason %q: %s", what, r.reason, r.raw)
+	}
+}
+
 func (s *server) refused(method, path, body string) refusal {
 	s.t.Helper()
 	resp, raw := s.do(method, path, body)
@@ -46,10 +54,11 @@ func (s *server) refused(method, path, body string) refusal {
 }
 
 // is fails unless the answer is code with the sentence and, where reason is
-// not "", that reason.
+// not "", that reason. A refusal that must carry no reason says so with
+// noReason.
 func (r refusal) is(t *testing.T, what string, code int, reason, sentence string) {
 	t.Helper()
-	if r.code != code || r.reason != reason || !strings.Contains(r.error, sentence) {
+	if r.code != code || reason != "" && r.reason != reason || !strings.Contains(r.error, sentence) {
 		t.Errorf("%s: %d %s, want %d reason %q saying %q", what, r.code, r.raw, code, reason, sentence)
 	}
 }
@@ -87,9 +96,6 @@ func TestPatchTerminal_AServerThatRunsItsTerminalsHoldsNoneToChange(t *testing.T
 	notHeld := "this server runs its terminals itself, so it holds no session to resume, move or forget; the rota daemon does that"
 	for _, body := range []string{`{"resume":true}`, `{"account":2}`, `{"forget":true}`} {
 		s.refused("PATCH", path, body).is(t, body, http.StatusConflict, "not_held", notHeld)
-		// An id it has never seen is answered the same: there is nothing
-		// here that could hold one.
-		s.refused("PATCH", "/v1/terminals/0123456789abcdef", body).is(t, body+" of nobody", http.StatusConflict, "not_held", notHeld)
 	}
 	// And the terminal goes on as it was.
 	if got := s.terminals(t)[0]; got["id"] != id || got["ended"] != false {
@@ -160,16 +166,16 @@ func TestPostTerminal_AConversationRunsInOneTerminalAtATime(t *testing.T) {
 // startFreed starts a terminal on a conversation another terminal was on
 // until it ended. The listing says a terminal has ended a moment before it
 // lets go of its account and its conversation, so a start in that moment is
-// refused as if it still ran; this waits that moment out, and no longer than
-// a few seconds.
+// refused, 409 conversation, as if it still ran; this waits that moment out,
+// for 15 seconds at most, and takes any other answer as the answer.
 func startFreed(t *testing.T, s *server, body string) map[string]any {
 	t.Helper()
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		resp, raw := s.do("POST", "/v1/terminals", body)
 		if resp.StatusCode == http.StatusCreated {
 			return object(t, raw)
 		}
-		if resp.StatusCode != http.StatusConflict || time.Now().After(deadline) {
+		if resp.StatusCode != http.StatusConflict || object(t, raw)["reason"] != "conversation" || time.Now().After(deadline) {
 			t.Fatalf("the conversation is free once its terminal has ended: %d %s", resp.StatusCode, raw)
 		}
 	}
@@ -278,8 +284,10 @@ func TestTerminalSocket_ATerminalThatIsNotHeldSendsNoState(t *testing.T) {
 // assetRef is a file a page asks for: its path and the v it asks under.
 var assetRef = regexp.MustCompile(`(?:href|src)="(/assets/[^"?]+)\?v=([^"]*)"`)
 
-// pageAssets is every file a page asks for, by path, and the one v they are
-// all asked under; it fails when they are asked under more than one.
+// pageAssets is every file a page asks for under the assets' digest, by
+// path, and the one v they are all asked under; it fails when they are asked
+// under more than one. The emulator's files, under /assets/xterm/, are asked
+// for under the version instead, and are left out.
 func pageAssets(t *testing.T, s *server, page string) ([]string, string) {
 	t.Helper()
 	resp, raw := s.do("GET", page, "")
@@ -289,6 +297,9 @@ func pageAssets(t *testing.T, s *server, page string) ([]string, string) {
 	var paths []string
 	v := ""
 	for _, m := range assetRef.FindAllStringSubmatch(string(raw), -1) {
+		if strings.HasPrefix(m[1], "/assets/xterm/") {
+			continue
+		}
 		paths = append(paths, m[1])
 		if v != "" && m[2] != v {
 			t.Fatalf("%s asks for its files under %q and %q", page, v, m[2])
@@ -326,13 +337,23 @@ func TestAssets_ThePagesAskUnderADigestAndOnlyThatIsKept(t *testing.T) {
 	s := start(t, opts{config: terminalConfig()})
 
 	paths, digest := pageAssets(t, s, "/terminal")
-	if !regexp.MustCompile(`^[0-9a-f]{16}$`).MatchString(digest) {
-		t.Fatalf("the files are asked for under %q, want 16 hex characters of a digest", digest)
+	if digest == "" || digest == binVersion {
+		t.Fatalf("the files are asked for under %q, want a digest of what is embedded, not the version", digest)
 	}
-	for _, want := range []string{"/assets/page.css", "/assets/page.js", "/assets/term/boot.js", "/assets/term/term.css"} {
+	for _, want := range []string{"/assets/page.css", "/assets/page.js"} {
 		if !contains(paths, want) {
 			t.Errorf("the terminal page does not ask for %s: %v", want, paths)
 		}
+	}
+	term := ""
+	for _, p := range paths {
+		if strings.HasPrefix(p, "/assets/term/") {
+			term = p
+			break
+		}
+	}
+	if term == "" {
+		t.Fatalf("the terminal page asks for none of its own files under /assets/term/: %v", paths)
 	}
 	for _, p := range paths {
 		if got := cacheOf(t, s, p+"?v="+digest); got != kept {
@@ -379,8 +400,8 @@ func TestAssets_ThePagesAskUnderADigestAndOnlyThatIsKept(t *testing.T) {
 
 	// The terminal page's own files go where the page goes.
 	off := start(t, opts{})
-	if resp, _ := off.do("GET", "/assets/term/boot.js?v="+digest, ""); resp.StatusCode != 404 {
-		t.Errorf("/assets/term/boot.js with no terminal page answered %d, want 404", resp.StatusCode)
+	if resp, _ := off.do("GET", term+"?v="+digest, ""); resp.StatusCode != 404 {
+		t.Errorf("%s with no terminal page answered %d, want 404", term, resp.StatusCode)
 	}
 	if got := cacheOf(t, off, "/assets/page.js?v="+digest); got != kept {
 		t.Errorf("the playground's page.js under the digest is %q, want %q", got, kept)

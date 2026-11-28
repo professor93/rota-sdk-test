@@ -384,6 +384,11 @@ func TestCopyForResume_ACopiedTranscriptBringsTheFolderBesideIt(t *testing.T) {
 	}
 	write(t, filepath.Join(from, "subagents", "agent-a3.jsonl"), lines(`{"agentId":"a3"}`)+`{"half`)
 	write(t, filepath.Join(f.side(2, other), "tool-results", "x.txt"), "not this one\n")
+	// The copy's own are open to everybody to read, so a copy that kept
+	// their modes would be seen.
+	if runtime.GOOS != "windows" {
+		openUp(t, from)
+	}
 
 	f.resume(id)
 	if got := read(t, f.transcript(1, id)); got != read(t, f.transcript(2, id)) {
@@ -422,6 +427,31 @@ func TestCopyForResume_ACopiedTranscriptBringsTheFolderBesideIt(t *testing.T) {
 		})
 	}
 	f.noWarning()
+}
+
+// openUp makes every file under root 0644 and every folder 0755, and fails
+// unless they read so.
+func openUp(t *testing.T, root string) {
+	t.Helper()
+	err := filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		mode := os.FileMode(0o644)
+		if d.IsDir() {
+			mode = 0o755
+		}
+		if err := os.Chmod(p, mode); err != nil {
+			return err
+		}
+		if got := stat(t, p).Mode().Perm(); got != mode {
+			t.Fatalf("%s is %v after a chmod to %v", p, got, mode)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // TestCopyForResume_ANewestTranscriptHasWhatIsMissingBesideItFilled: a

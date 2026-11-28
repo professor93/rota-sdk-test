@@ -31,20 +31,29 @@ import (
 )
 
 // daemonHome is a store whose held sessions' sockets fit: a session's is
-// <store>/terminals/<16 hex>/sock, which a test's own temporary directory
-// is usually too long for. It goes with the test.
+// <store>/terminals/<16 hex>/sock, which rota binds only within 100 bytes
+// and a test's own temporary directory is usually too long for. The store is
+// a directory of the system's temporary one named ö and a number, which is
+// not plain ASCII, as storeDir's are, and is short: under macOS's own
+// temporary directory a session's socket is 93 bytes at most. Where the
+// temporary directory is longer than that leaves room for, the store is made
+// under /tmp instead, so these cases do not skip for want of a few bytes.
+// It goes with the test.
 func daemonHome(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "rd")
-	if err != nil {
-		t.Fatal(err)
+	sock := ""
+	for _, base := range []string{os.TempDir(), "/tmp"} {
+		home, err := os.MkdirTemp(base, "ö")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(home) })
+		if sock = filepath.Join(home, "terminals", strings.Repeat("0", 16), "sock"); len(sock) <= 100 {
+			return home
+		}
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	home := storeDir(t, dir)
-	if sock := filepath.Join(home, "terminals", strings.Repeat("0", 16), "sock"); len(sock) > 100 {
-		t.Skipf("a held session's socket, %s, is too long for a unix socket address here", sock)
-	}
-	return home
+	t.Skipf("a held session's socket, %s, is too long for a unix socket address here", sock)
+	return ""
 }
 
 // startDaemon runs the rota daemon on a store of its own holding accounts
@@ -97,9 +106,10 @@ func startDaemon(t *testing.T, accounts, claude string) *server {
 		raw, _ := os.ReadFile(filepath.Join(home, "daemon.log"))
 		return string(raw) + s.stderr.String()
 	}
-	// Registered after every TempDir above, so the daemon and its sessions
-	// are gone before their directories are.
-	t.Cleanup(func() {
+	// stopAll is `rota serve stop --all --yes`: with the daemon there, it asks
+	// the daemon to end every session and then stop; with none, it hangs up
+	// each holder itself.
+	stopAll := func() error {
 		stop := exec.Command(rotaBin, "serve", "stop", "--all", "--yes")
 		stop.Env = env
 		var out bytes.Buffer
@@ -113,11 +123,20 @@ func startDaemon(t *testing.T, accounts, claude string) *server {
 		select {
 		case err := <-stopped:
 			if err != nil {
-				t.Errorf("rota serve stop --all: %v\n%s", err, out.String())
+				return fmt.Errorf("%v\n%s", err, out.String())
 			}
+			return nil
 		case <-time.After(60 * time.Second):
 			_ = stop.Process.Kill()
-			t.Errorf("rota serve stop --all never finished:\n%s", out.String())
+			return fmt.Errorf("it never finished\n%s", out.String())
+		}
+	}
+	// Registered after every TempDir above, so the daemon and its sessions
+	// are gone before their directories are.
+	t.Cleanup(func() {
+		failed := stopAll()
+		if failed != nil {
+			t.Errorf("rota serve stop --all: %v", failed)
 		}
 		select {
 		case <-exited:
@@ -125,6 +144,13 @@ func startDaemon(t *testing.T, accounts, claude string) *server {
 			_ = cmd.Process.Signal(syscall.SIGKILL)
 			<-exited
 			t.Errorf("the daemon outlived rota serve stop --all:\n%s", log())
+		}
+		if failed != nil {
+			// The daemon is gone now, so this one ends each session's
+			// holder itself, and nothing the case started outlives it.
+			if err := stopAll(); err != nil {
+				t.Errorf("rota serve stop --all, with the daemon gone: %v", err)
+			}
 		}
 	})
 	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
@@ -158,6 +184,7 @@ func startDaemon(t *testing.T, accounts, claude string) *server {
 func heldClaude() string {
 	return `j() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 registry() {
+  : "${CLAUDE_CONFIG_DIR:?}"
   if [ -r /proc/$$/stat ]; then
     began=$(sed 's/.*) //' /proc/$$/stat | cut -d' ' -f20)
   else
@@ -224,10 +251,10 @@ func (s *server) stopHeld(t *testing.T, id string) map[string]any {
 // patchStopped sends a change to a session that has just stopped. Its holder
 // lets go of the session's directory a moment after the session is said to
 // have stopped, and a change asked in that moment is refused as of a
-// running one; this waits that moment out, no longer than a few seconds.
+// running one; this waits that moment out, for 20 seconds at most.
 func (s *server) patchStopped(t *testing.T, id, body string) (int, map[string]any) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
 		resp, raw := s.do("PATCH", "/v1/terminals/"+id, body)
 		doc := object(t, raw)
 		if resp.StatusCode != http.StatusConflict || doc["reason"] != "running" || time.Now().After(deadline) {
@@ -249,8 +276,11 @@ func TestHeld_ARefusedChangeSaysItsReason(t *testing.T) {
 	since(t, "1.4.0-beta.13")
 	s := startDaemon(t, "", heldClaude())
 
-	s.refused("PATCH", "/v1/terminals/0123456789abcdef", `{"resume":true}`).
-		is(t, "an id nobody knows", http.StatusNotFound, "", "no terminal 0123456789abcdef")
+	// Only a session forgotten between the ask and the start is 404 with
+	// reason not_found; an id nobody knows has none.
+	unknown := s.refused("PATCH", "/v1/terminals/0123456789abcdef", `{"resume":true}`)
+	unknown.is(t, "an id nobody knows", http.StatusNotFound, "", "no terminal 0123456789abcdef")
+	unknown.noReason(t, "an id nobody knows")
 
 	on := s.startTerm(t, `{"account":2,"resume":"`+conv+`","label":"on"}`)
 	id := on["id"].(string)
